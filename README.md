@@ -41,3 +41,29 @@ track(
 
 <script data-goatcounter="https://berkeys.goatcounter.com/count"
         async src="//gc.zgo.at/count.js"></script>
+
+## Voorbeeld
+
+7. Aansluiten op uw bestaande applicatie
+Voor uw applicatie:
+Marktaandeel ZV 2027Voeg bovenaan uw app.py toe:
+from streamlit_analytics import track
+
+track(
+    app_name="marktaandeel-zv-2027",
+    page_name="home"
+)
+
+
+Voor een tweede pagina, bijvoorbeeld pages/2_Analyse.py:
+from streamlit_analytics import track
+
+track(
+    app_name="marktaandeel-zv-2027",
+    page_name="analyse"
+)
+
+
+8. Installeer de centrale package in iedere app
+Voeg aan de requirements.txt van iedere applicatie toe:
+git+https://github.com/berkeys/streamlit-analytics.git
