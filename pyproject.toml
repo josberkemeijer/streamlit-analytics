@@ -1,0 +1,14 @@
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "streamlit-analytics"
+version = "1.0.0"
+description = "Central GoatCounter analytics for Streamlit apps"
+requires-python = ">=3.9"
+dependencies = ["streamlit>=1.33"]
+
+[tool.setuptools.packages.find]
+include = ["streamlit_analytics*"]
