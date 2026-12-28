@@ -1,7 +1,8 @@
-
+```python
 import re
 import json
 import streamlit as st
+import streamlit.components.v1 as components
 
 
 def _slug(value):
@@ -53,12 +54,21 @@ def track(app_name, page_name="home", goatcounter_url=None):
         "title": title
     })
 
-    st.html(f"""
+    html = f"""
+    <!DOCTYPE html>
+    <html>
+    <body>
     <script>
     (() => {{
         const config = {config};
 
-        function sendCount() {{
+        const script = document.createElement("script");
+        script.src = "https://gc.zgo.at/count.js";
+        script.async = true;
+        script.dataset.goatcounter = config.url;
+        script.dataset.goatcounterNoOnload = "true";
+
+        script.onload = () => {{
             if (window.goatcounter &&
                 typeof window.goatcounter.count === "function") {{
                 window.goatcounter.count({{
@@ -66,26 +76,14 @@ def track(app_name, page_name="home", goatcounter_url=None):
                     title: config.title
                 }});
             }}
-        }}
+        }};
 
-        let script = document.querySelector(
-            'script[data-central-goatcounter]'
-        );
-
-        if (window.goatcounter) {{
-            sendCount();
-        }} else if (script) {{
-            script.addEventListener("load", sendCount, {{once: true}});
-        }} else {{
-            script = document.createElement("script");
-            script.src = "https://gc.zgo.at/count.js";
-            script.async = true;
-            script.dataset.goatcounter = config.url;
-            script.dataset.goatcounterNoOnload = "true";
-            script.dataset.centralGoatcounter = "true";
-            script.addEventListener("load", sendCount, {{once: true}});
-            document.head.appendChild(script);
-        }}
+        document.head.appendChild(script);
     }})();
     </script>
-    """)
+    </body>
+    </html>
+    """
+
+    components.html(html, height=0, width=0)
+```
