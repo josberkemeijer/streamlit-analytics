@@ -7,7 +7,7 @@ Centrale GoatCounter-integratie voor Streamlit-applicaties.
 
 Voeg aan requirements.txt toe:
 
-git+https://github.com/USERNAME/streamlit-analytics.git
+git+https://github.com/berkeys/streamlit-analytics.git
 
 ## Configuratie
 
@@ -15,9 +15,9 @@ Voeg in Streamlit Community Cloud bij
 App settings -> Secrets toe:
 
 [goatcounter]
-url = "https://MIJNNAAM.goatcounter.com/count"
+url = "https://berkeys.goatcounter.com/count"
 
-## Gebruik
+## Gebruik (voorbeeld)
 
 In app.py:
 
@@ -36,3 +36,8 @@ track(
     app_name="marktaandeel-zv-2027",
     page_name="analyse"
 )
+
+## generieke MYCODE
+
+<script data-goatcounter="https://berkeys.goatcounter.com/count"
+        async src="//gc.zgo.at/count.js"></script>
