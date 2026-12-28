@@ -7,7 +7,7 @@ Centrale GoatCounter-integratie voor Streamlit-applicaties.
 
 Voeg aan requirements.txt toe:
 
-git+https://github.com/berkeys/streamlit-analytics.git
+git+https://github.com/josberkemeijer/streamlit-analytics
 
 ## Configuratie
 
