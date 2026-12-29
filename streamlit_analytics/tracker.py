@@ -1,4 +1,3 @@
-```python
 import re
 import json
 import streamlit as st
@@ -83,7 +82,6 @@ def track(app_name, page_name="home", goatcounter_url=None):
     </script>
     </body>
     </html>
-    """
 
     components.html(html, height=0, width=0)
 ```
