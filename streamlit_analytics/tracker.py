@@ -1,6 +1,9 @@
 import json
 import re
+import urllib.error
+import urllib.request
 from typing import Any
+
 import streamlit as st
 
 
@@ -11,29 +14,35 @@ def _slug(value: str) -> str:
     return value.strip("-")
 
 
-def _resolve_goatcounter_url(goatcounter_url: str | None) -> str:
-    """Haalt de GoatCounter-URL op uit argument of Streamlit Secrets en valideert deze."""
-    url = goatcounter_url
+def _get_config(
+    goatcounter_url: str | None = None,
+    api_token: str | None = None,
+) -> tuple[str, str]:
+    """Haalt de basis-URL en het API-token op uit argumenten of Streamlit Secrets."""
+    secrets = {}
+    try:
+        secrets = st.secrets["goatcounter"]
+    except (KeyError, FileNotFoundError):
+        secrets = {}
+
+    url = goatcounter_url or secrets.get("url")
+    token = api_token or secrets.get("token")
+
     if not url:
-        try:
-            url = st.secrets["goatcounter"]["url"]
-        except (KeyError, FileNotFoundError) as exc:
-            raise ValueError(
-                "GoatCounter URL ontbreekt in Streamlit Secrets ([goatcounter] url)."
-            ) from exc
+        raise ValueError("GoatCounter 'url' ontbreekt in Streamlit Secrets ([goatcounter]).")
+    if not token:
+        raise ValueError("GoatCounter 'token' ontbreekt in Streamlit Secrets ([goatcounter]).")
 
     url = str(url).strip().rstrip("/")
+    # Zorg dat een eventuele '/count' of '/api/v0/count' achteraan wordt weggehaald
+    for suffix in ("/api/v0/count", "/count"):
+        if url.endswith(suffix):
+            url = url[: -len(suffix)]
+
     if not url.startswith("https://"):
         raise ValueError("GoatCounter URL moet HTTPS gebruiken.")
 
-    return url
-
-
-def _build_endpoint_url(base_or_endpoint_url: str) -> str:
-    """Zorgt dat /count precies één keer aan het einde van de endpoint-URL staat."""
-    if base_or_endpoint_url.endswith("/count"):
-        return base_or_endpoint_url
-    return f"{base_or_endpoint_url}/count"
+    return url, str(token).strip()
 
 
 def track(
@@ -41,34 +50,19 @@ def track(
     page_name: str = "home",
     goatcounter_url: str | None = None,
     *,
+    api_token: str | None = None,
     debug: bool = False,
     force: bool = False,
     extra_meta: dict[str, Any] | None = None,
-) -> None:
+) -> bool:
     """
-    Registreert een paginaweergave bij GoatCounter via count.js.
-
-    Parameters
-    ----------
-    app_name : str
-        Naam van de app (wordt geslugd in het pad).
-    page_name : str
-        Naam van de pagina/weergave (standaard "home").
-    goatcounter_url : str | None
-        Optionele override voor st.secrets["goatcounter"]["url"].
-    debug : bool
-        Indien True, toont een compact debug-paneel met payload en client-side meldingen.
-    force : bool
-        Indien True, stuurt de hit ook als hetzelfde pad in deze sessie al is geregistreerd.
-    extra_meta : dict[str, Any] | None
-        Optionele extra metadata voor debug-weergave (wordt niet als PII verstuurd).
+    Registreert server-side een paginaweergave bij GoatCounter via /api/v0/count.
+    Retourneert True als de hit is geaccepteerd (HTTP 200/202), anders False.
     """
-    resolved_url = _resolve_goatcounter_url(goatcounter_url)
-    endpoint_url = _build_endpoint_url(resolved_url)
+    base_url, token = _get_config(goatcounter_url, api_token)
 
     app = _slug(app_name)
     page = _slug(page_name)
-
     if not app or not page:
         raise ValueError("App- en paginanaam mogen niet leeg zijn.")
 
@@ -76,105 +70,52 @@ def track(
     title = f"{app_name} - {page_name}"
     session_key = f"_goatcounter_last_{app}"
 
-    already_tracked = st.session_state.get(session_key) == path
-    if already_tracked and not force:
+    if st.session_state.get(session_key) == path and not force:
         if debug:
-            st.caption(f"GoatCounter debug: overgeslagen (al geteld in sessie): `{path}`")
-        return
+            st.caption(f"GoatCounter: al geteld in deze sessie ({path}).")
+        return True
 
-    st.session_state[session_key] = path
+    endpoint = f"{base_url}/api/v0/count"
+    payload = {
+        "no_sessions": True,
+        "hits": [
+            {
+                "path": path,
+                "title": title,
+                "event": False,
+            }
+        ],
+    }
 
-    debug_box_id = f"gc-debug-{_slug(session_key)}"
-    payload = json.dumps({
-        "endpoint": endpoint_url,
-        "path": path,
-        "title": title,
-        "debug": debug,
-        "debugBoxId": debug_box_id,
-    })
-
-    debug_html = (
-        f'<div id="{debug_box_id}" style="font-family:monospace;font-size:12px;'
-        f'padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin:4px 0;">'
-        f"GoatCounter init: wacht op count.js...</div>"
-        if debug
-        else ""
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+        },
+        method="POST",
     )
 
-    html = f"""
-    {debug_html}
-    <script>
-    (() => {{
-        const cfg = {payload};
-        const box = cfg.debug ? document.getElementById(cfg.debugBoxId) : null;
-
-        const setStatus = (msg, isError = false) => {{
-            if (!box) return;
-            box.textContent = msg;
-            box.style.color = isError ? "#b91c1c" : "#0f172a";
-            box.style.background = isError ? "#fef2f2" : "#f8fafc";
-        }};
-
-        window.goatcounter = window.goatcounter || {{}};
-        window.goatcounter.no_onload = true;
-
-        const existing = document.querySelector('script[data-gc-loader="true"]');
-        if (existing) {{
-            if (window.goatcounter && typeof window.goatcounter.count === "function") {{
-                window.goatcounter.count({{
-                    path: cfg.path,
-                    title: cfg.title,
-                    event: false,
-                }});
-                setStatus(`GoatCounter hit verstuurd (hergebruik script): ${{cfg.path}}`);
-            }} else {{
-                setStatus(`GoatCounter script aanwezig, wacht op count() voor ${{cfg.path}}`);
-            }}
-            return;
-        }}
-
-        const script = document.createElement("script");
-        script.src = "https://gc.zgo.at/count.js";
-        script.async = true;
-        script.dataset.gcLoader = "true";
-        script.dataset.goatcounter = cfg.endpoint;
-
-        script.onload = () => {{
-            if (window.goatcounter && typeof window.goatcounter.count === "function") {{
-                window.goatcounter.count({{
-                    path: cfg.path,
-                    title: cfg.title,
-                    event: false,
-                }});
-                setStatus(`GoatCounter hit verstuurd: ${{cfg.endpoint}} -> ${{cfg.path}}`);
-            }} else {{
-                setStatus("GoatCounter geladen, maar window.goatcounter.count ontbreekt.", true);
-            }}
-        }};
-
-        script.onerror = (err) => {{
-            console.warn("GoatCounter count.js kon niet geladen worden (mogelijk adblocker/netwerk):", err);
-            setStatus(
-                `GoatCounter geblokkeerd of onbereikbaar (${{cfg.endpoint}}). Controleer adblocker/DevTools.`,
-                true
-            );
-        }};
-
-        window.addEventListener("error", (ev) => {{
-            if (ev && typeof ev.message === "string" && ev.message.toLowerCase().includes("goatcounter")) {{
-                setStatus(`GoatCounter runtime error: ${{ev.message}}`, true);
-            }}
-        }});
-
-        (document.head || document.documentElement).appendChild(script);
-    }})();
-    </script>
-    """
-
-    st.html(html)
-
-    if debug:
-        st.caption(
-            f"Debug meta — endpoint: `{endpoint_url}` | path: `{path}` | "
-            f"extra: `{extra_meta or {}}`"
-        )
+    try:
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            status = resp.status
+            ok = 200 <= status < 300
+            if ok:
+                st.session_state[session_key] = path
+            if debug:
+                st.caption(f"GoatCounter OK — HTTP {status} | path: `{path}`")
+            return ok
+    except urllib.error.HTTPError as exc:
+        if debug:
+            body = exc.read().decode("utf-8", errors="ignore")[:200]
+            st.warning(f"GoatCounter HTTP {exc.code}: {body}")
+        else:
+            print(f"[goatcounter] HTTP {exc.code} voor {path}")
+        return False
+    except Exception as exc:
+        if debug:
+            st.warning(f"GoatCounter fout: {exc}")
+        else:
+            print(f"[goatcounter] Fout voor {path}: {exc}")
+        return False
