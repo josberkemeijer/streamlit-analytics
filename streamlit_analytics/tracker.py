@@ -17,32 +17,54 @@ def _slug(value: str) -> str:
 def _get_config(
     goatcounter_url: str | None = None,
     api_token: str | None = None,
-) -> tuple[str, str]:
-    """Haalt de basis-URL en het API-token op uit argumenten of Streamlit Secrets."""
-    secrets = {}
+) -> tuple[str | None, str | None]:
+    """Haalt URL en optioneel API-token op uit argumenten of Streamlit Secrets."""
+    secrets: dict[str, Any] = {}
     try:
-        secrets = st.secrets["goatcounter"]
+        secrets = dict(st.secrets["goatcounter"])
     except (KeyError, FileNotFoundError):
         secrets = {}
 
-    url = goatcounter_url or secrets.get("url")
-    token = api_token or secrets.get("token")
+    raw_url = goatcounter_url if goatcounter_url is not None else secrets.get("url")
+    raw_token = api_token if api_token is not None else secrets.get("token")
 
-    if not url:
-        raise ValueError("GoatCounter 'url' ontbreekt in Streamlit Secrets ([goatcounter]).")
-    if not token:
-        raise ValueError("GoatCounter 'token' ontbreekt in Streamlit Secrets ([goatcounter]).")
+    if not raw_url:
+        return None, None
 
-    url = str(url).strip().rstrip("/")
-    # Zorg dat een eventuele '/count' of '/api/v0/count' achteraan wordt weggehaald
+    url = str(raw_url).strip().rstrip("/")
     for suffix in ("/api/v0/count", "/count"):
         if url.endswith(suffix):
             url = url[: -len(suffix)]
 
     if not url.startswith("https://"):
-        raise ValueError("GoatCounter URL moet HTTPS gebruiken.")
+        return None, None
 
-    return url, str(token).strip()
+    token = str(raw_token).strip() if raw_token else None
+    return url, token or None
+
+
+def _render_client_fallback(
+    base_url: str,
+    path: str,
+    title: str,
+    debug: bool,
+) -> None:
+    """Fallback via count.js (met allow_frame voor Streamlit-iframes)."""
+    endpoint = f"{base_url}/count"
+    settings = json.dumps({"allow_frame": True, "path": path, "title": title})
+    endpoint_json = json.dumps(endpoint)
+
+    html = f"""
+    <script
+      data-goatcounter={endpoint_json}
+      data-goatcounter-settings='{settings}'
+      async
+      src="https://gc.zgo.at/count.js">
+    </script>
+    """
+    st.html(html)
+    if debug:
+        st.caption(f"GoatCounter fallback (count.js) geladen voor `{endpoint}` -> `{path}`")
 
 
 def track(
@@ -56,15 +78,21 @@ def track(
     extra_meta: dict[str, Any] | None = None,
 ) -> bool:
     """
-    Registreert server-side een paginaweergave bij GoatCounter via /api/v0/count.
-    Retourneert True als de hit is geaccepteerd (HTTP 200/202), anders False.
+    Registreert een paginaweergave bij GoatCounter.
+    Gebruikt server-side /api/v0/count als een token aanwezig is, anders count.js.
     """
     base_url, token = _get_config(goatcounter_url, api_token)
+    if not base_url:
+        if debug:
+            st.warning("GoatCounter URL ontbreekt of is ongeldig; tracking overgeslagen.")
+        return False
 
     app = _slug(app_name)
     page = _slug(page_name)
     if not app or not page:
-        raise ValueError("App- en paginanaam mogen niet leeg zijn.")
+        if debug:
+            st.warning("App- of paginanaam is leeg; tracking overgeslagen.")
+        return False
 
     path = f"/{app}/{page}"
     title = f"{app_name} - {page_name}"
@@ -75,18 +103,17 @@ def track(
             st.caption(f"GoatCounter: al geteld in deze sessie ({path}).")
         return True
 
+    st.session_state[session_key] = path
+
+    if not token:
+        _render_client_fallback(base_url, path, title, debug)
+        return True
+
     endpoint = f"{base_url}/api/v0/count"
     payload = {
         "no_sessions": True,
-        "hits": [
-            {
-                "path": path,
-                "title": title,
-                "event": False,
-            }
-        ],
+        "hits": [{"path": path, "title": title, "event": False}],
     }
-
     req = urllib.request.Request(
         endpoint,
         data=json.dumps(payload).encode("utf-8"),
@@ -99,23 +126,17 @@ def track(
 
     try:
         with urllib.request.urlopen(req, timeout=3) as resp:
-            status = resp.status
-            ok = 200 <= status < 300
-            if ok:
-                st.session_state[session_key] = path
+            ok = 200 <= resp.status < 300
             if debug:
-                st.caption(f"GoatCounter OK — HTTP {status} | path: `{path}`")
+                st.caption(f"GoatCounter OK — HTTP {resp.status} | path: `{path}`")
             return ok
     except urllib.error.HTTPError as exc:
         if debug:
-            body = exc.read().decode("utf-8", errors="ignore")[:200]
-            st.warning(f"GoatCounter HTTP {exc.code}: {body}")
-        else:
-            print(f"[goatcounter] HTTP {exc.code} voor {path}")
+            st.warning(f"GoatCounter HTTP {exc.code}; terugval op count.js.")
+        _render_client_fallback(base_url, path, title, debug)
         return False
     except Exception as exc:
         if debug:
-            st.warning(f"GoatCounter fout: {exc}")
-        else:
-            print(f"[goatcounter] Fout voor {path}: {exc}")
+            st.warning(f"GoatCounter fout ({exc}); terugval op count.js.")
+        _render_client_fallback(base_url, path, title, debug)
         return False
