@@ -13,10 +13,6 @@ def _slug(value):
 def track(app_name, page_name="home", goatcounter_url=None):
     """
     Registreert een paginaweergave bij GoatCounter.
-
-    app_name: unieke naam van de applicatie
-    page_name: unieke naam van de pagina
-    goatcounter_url: GoatCounter count endpoint
     """
 
     if not goatcounter_url:
@@ -39,7 +35,6 @@ def track(app_name, page_name="home", goatcounter_url=None):
     path = f"/{app}/{page}"
     title = f"{app_name} - {page_name}"
 
-    # Voorkom opnieuw tellen bij Streamlit-reruns
     session_key = f"_goatcounter_last_{app}"
 
     if st.session_state.get(session_key) == path:
@@ -82,6 +77,6 @@ def track(app_name, page_name="home", goatcounter_url=None):
     </script>
     </body>
     </html>
+    """
 
     components.html(html, height=0, width=0)
-```
